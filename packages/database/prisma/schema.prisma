@@ -1,0 +1,384 @@
+// ProspectAI — Schema Prisma
+// Banco: Supabase PostgreSQL
+// Observação: RLS (Row Level Security) é aplicado via migration SQL manual
+// em prisma/migrations/<timestamp>_rls_policies/migration.sql, pois o Prisma
+// não gerencia políticas de RLS nativamente. Ver README para detalhes.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ---------------------------------------------------------------------------
+// ENUMS
+// ---------------------------------------------------------------------------
+
+enum LeadStatus {
+  NOVO
+  ENRIQUECENDO
+  ENRIQUECIDO
+  GERANDO_MENSAGEM
+  AGUARDANDO_APROVACAO
+  APROVADO
+  ENVIANDO
+  ENVIADO
+  ENTREGUE
+  LIDO
+  RESPONDIDO
+  ERRO
+}
+
+enum MessageStatus {
+  RASCUNHO
+  APROVADA
+  ENVIANDO
+  ENVIADA
+  ENTREGUE
+  LIDA
+  RESPONDIDA
+  FALHOU
+}
+
+enum MessageStyle {
+  FORMAL
+  CONSULTIVO
+  ESPECIALISTA
+  AMIGAVEL
+  DIRETO
+  CURTO
+  LONGO
+}
+
+enum LeadPriority {
+  BAIXA
+  MEDIA
+  ALTA
+}
+
+enum ReplyClassification {
+  INTERESSADO
+  NAO_INTERESSADO
+  SEM_RESPOSTA
+  PEDIU_ORCAMENTO
+  QUER_REUNIAO
+  NUMERO_INVALIDO
+  RESPONDER_DEPOIS
+}
+
+enum ConversationDirection {
+  ENTRADA
+  SAIDA
+}
+
+enum PipelineStageName {
+  LEAD
+  MENSAGEM_ENVIADA
+  RESPONDEU
+  INTERESSADO
+  REUNIAO
+  CLIENTE
+}
+
+enum PromptType {
+  ANALISE
+  MENSAGEM
+  CLASSIFICACAO
+}
+
+// ---------------------------------------------------------------------------
+// USUÁRIO E CONFIGURAÇÕES
+// ---------------------------------------------------------------------------
+
+// Espelha o auth.users do Supabase Auth (id igual ao auth.uid())
+model User {
+  id        String   @id @db.Uuid
+  email     String   @unique
+  nome      String?
+  empresa   String?
+  servicos  String?  @db.Text
+  cidade    String?
+  diferenciais String? @db.Text
+  tomDeVoz  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  openAiConfig       OpenAiConfig?
+  evolutionApiConfig EvolutionApiConfig?
+  campaigns          Campaign[]
+  leads              Lead[]
+  promptTemplates    PromptTemplate[]
+  reminders          Reminder[]
+  auditLogs          AuditLog[]
+
+  @@map("users")
+}
+
+model OpenAiConfig {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @unique @map("user_id") @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  apiKeyEnc String   @db.Text // criptografado em repouso (ver packages/shared/crypto)
+  model     String   @default("gpt-5.6-luna")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("openai_configs")
+}
+
+model EvolutionApiConfig {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @unique @map("user_id") @db.Uuid
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  baseUrl      String
+  instanceName String
+  apiKeyEnc    String   @db.Text
+  connected    Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@map("evolution_api_configs")
+}
+
+// ---------------------------------------------------------------------------
+// CAMPANHAS E LEADS
+// ---------------------------------------------------------------------------
+
+model Campaign {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  nome      String
+  descricao String?  @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  leads Lead[]
+
+  @@index([userId])
+  @@map("campaigns")
+}
+
+model Lead {
+  id         String     @id @default(uuid()) @db.Uuid
+  userId     String     @map("user_id") @db.Uuid
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  campaignId String?    @map("campaign_id") @db.Uuid
+  campaign   Campaign?  @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+
+  empresa     String
+  nomeContato String?
+  whatsapp    String
+  cidade      String?
+  estado      String?
+  site        String?
+  instagram   String?
+  googleMaps  String?
+  email       String?
+  observacoes String?    @db.Text
+
+  status   LeadStatus @default(NOVO)
+  importadoEm DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  enrichment    LeadEnrichment?
+  score         LeadScore?
+  aiAnalysis    AiAnalysis?
+  messages      Message[]
+  conversation  Conversation?
+  pipelineCard  PipelineCard?
+  reminders     Reminder[]
+
+  @@index([userId])
+  @@index([campaignId])
+  @@index([status])
+  @@map("leads")
+}
+
+// ---------------------------------------------------------------------------
+// ENRIQUECIMENTO E SCORE
+// ---------------------------------------------------------------------------
+
+model LeadEnrichment {
+  id     String @id @default(uuid()) @db.Uuid
+  leadId String @unique @map("lead_id") @db.Uuid
+  lead   Lead   @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  possuiSite         Boolean?
+  siteAtivo          Boolean?
+  linksQuebrados     Boolean?
+  perfilGoogleCompleto Boolean?
+  notaGoogle         Float?
+  qtdAvaliacoes      Int?
+  qtdFotos           Int?
+  descricaoOtimizada Boolean?
+  instagramAtivo     Boolean?
+  qtdPostsRecentes    Int?
+  possuiTelefone     Boolean?
+  possuiHorario      Boolean?
+  seoBasico          Boolean?
+  identidadeVisual   String?
+  resumoIA           String?  @db.Text
+  dadosBrutos        Json?    // payload cru coletado no scraping, para auditoria
+
+  coletadoEm DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@map("lead_enrichments")
+}
+
+model LeadScore {
+  id       String       @id @default(uuid()) @db.Uuid
+  leadId   String       @unique @map("lead_id") @db.Uuid
+  lead     Lead         @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  total    Int
+  prioridade LeadPriority
+  breakdown  Json        // { criterio: { peso, pontos, motivo } }
+  calculadoEm DateTime   @default(now())
+
+  @@map("lead_scores")
+}
+
+// ---------------------------------------------------------------------------
+// ANÁLISE E MENSAGENS (IA)
+// ---------------------------------------------------------------------------
+
+model AiAnalysis {
+  id             String   @id @default(uuid()) @db.Uuid
+  leadId         String   @unique @map("lead_id") @db.Uuid
+  lead           Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  resumo         String   @db.Text
+  pontosFortes   Json     // string[]
+  pontosFracos   Json     // string[]
+  oportunidades  Json     // string[]
+  argumentosVenda Json    // string[]
+  objecoesProvaveis Json  // string[]
+  geradoEm       DateTime @default(now())
+
+  @@map("ai_analyses")
+}
+
+model Message {
+  id        String        @id @default(uuid()) @db.Uuid
+  leadId    String        @map("lead_id") @db.Uuid
+  lead      Lead          @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  conteudo  String        @db.Text
+  estilo    MessageStyle
+  status    MessageStatus @default(RASCUNHO)
+  versao    Int           @default(1)
+  enviadaEm    DateTime?
+  entregueEm   DateTime?
+  lidaEm       DateTime?
+  respondidaEm DateTime?
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  @@index([leadId])
+  @@index([status])
+  @@map("messages")
+}
+
+// ---------------------------------------------------------------------------
+// CONVERSAS (pós primeira abordagem)
+// ---------------------------------------------------------------------------
+
+model Conversation {
+  id        String   @id @default(uuid()) @db.Uuid
+  leadId    String   @unique @map("lead_id") @db.Uuid
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  mensagens ConversationMessage[]
+
+  @@map("conversations")
+}
+
+model ConversationMessage {
+  id             String                @id @default(uuid()) @db.Uuid
+  conversationId String                @map("conversation_id") @db.Uuid
+  conversation   Conversation          @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  direcao        ConversationDirection
+  texto          String                @db.Text
+  classificacao  ReplyClassification?
+  timestamp      DateTime              @default(now())
+
+  @@index([conversationId])
+  @@map("conversation_messages")
+}
+
+// ---------------------------------------------------------------------------
+// PIPELINE (CRM KANBAN)
+// ---------------------------------------------------------------------------
+
+model PipelineCard {
+  id        String            @id @default(uuid()) @db.Uuid
+  leadId    String            @unique @map("lead_id") @db.Uuid
+  lead      Lead              @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  etapa     PipelineStageName @default(LEAD)
+  ordem     Int               @default(0)
+  updatedAt DateTime          @updatedAt
+
+  @@index([etapa])
+  @@map("pipeline_cards")
+}
+
+// ---------------------------------------------------------------------------
+// AGENDA / LEMBRETES
+// ---------------------------------------------------------------------------
+
+model Reminder {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  leadId       String   @map("lead_id") @db.Uuid
+  lead         Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  motivo       String   @db.Text
+  dataHora     DateTime
+  origem       String   // "ia" | "manual"
+  concluido    Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  @@index([userId])
+  @@index([leadId])
+  @@map("reminders")
+}
+
+// ---------------------------------------------------------------------------
+// PROMPTS CUSTOMIZÁVEIS
+// ---------------------------------------------------------------------------
+
+model PromptTemplate {
+  id        String     @id @default(uuid()) @db.Uuid
+  userId    String     @map("user_id") @db.Uuid
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  nome      String
+  tipo      PromptType
+  conteudo  String     @db.Text
+  ativo     Boolean    @default(true)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  @@index([userId])
+  @@map("prompt_templates")
+}
+
+// ---------------------------------------------------------------------------
+// AUDITORIA
+// ---------------------------------------------------------------------------
+
+model AuditLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  acao      String
+  detalhes  Json?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("audit_logs")
+}

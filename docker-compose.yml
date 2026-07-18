@@ -1,0 +1,67 @@
+version: "3.8"
+
+# ProspectAI — orquestração de infraestrutura
+#
+# Uso local (dev): suba apenas o Redis, rode o worker e o Next.js direto com pnpm.
+#   docker compose up redis
+#
+# Uso em produção (servidor único): suba tudo — Evolution API + Redis + worker
+# rodam na mesma máquina, conforme decidido no planejamento (worker no mesmo
+# servidor da Evolution API). O Next.js (apps/web) continua hospedado à parte
+# na Vercel e se conecta ao Supabase remotamente.
+#   docker compose --profile production up -d
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: prospectai-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: ["redis-server", "--appendonly", "yes"]
+
+  evolution-api:
+    image: atendai/evolution-api:latest
+    container_name: prospectai-evolution-api
+    restart: unless-stopped
+    profiles: ["production"]
+    ports:
+      - "8080:8080"
+    environment:
+      - SERVER_URL=${EVOLUTION_API_SERVER_URL}
+      - AUTHENTICATION_API_KEY=${EVOLUTION_API_KEY}
+      - DATABASE_ENABLED=true
+      - DATABASE_PROVIDER=postgresql
+      - DATABASE_CONNECTION_URI=${EVOLUTION_API_DATABASE_URL}
+      - REDIS_ENABLED=true
+      - REDIS_URI=redis://redis:6379
+      - WEBHOOK_GLOBAL_URL=${EVOLUTION_API_WEBHOOK_URL}
+      - WEBHOOK_GLOBAL_ENABLED=true
+    volumes:
+      - evolution_store:/evolution/store
+      - evolution_instances:/evolution/instances
+    depends_on:
+      - redis
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+    container_name: prospectai-worker
+    restart: unless-stopped
+    profiles: ["production"]
+    env_file:
+      - .env
+    environment:
+      - REDIS_URL=redis://redis:6379
+      - EVOLUTION_API_BASE_URL=http://evolution-api:8080
+    depends_on:
+      - redis
+      - evolution-api
+
+volumes:
+  redis_data:
+  evolution_store:
+  evolution_instances:

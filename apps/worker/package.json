@@ -1,0 +1,26 @@
+{
+  "name": "@prospectai/worker",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@prospectai/database": "workspace:*",
+    "@prospectai/core": "workspace:*",
+    "@prospectai/integrations": "workspace:*",
+    "@prospectai/shared": "workspace:*",
+    "bullmq": "^5.13.2",
+    "ioredis": "^5.4.1",
+    "dotenv": "^16.4.5"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.4",
+    "tsx": "^4.19.1",
+    "@types/node": "^20.14.0"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "prospectai",
+  "private": true,
+  "version": "0.1.0",
+  "description": "ProspectAI — sistema de prospecção automatizada de clientes via WhatsApp com IA",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "packageManager": "pnpm@9.0.0",
+  "scripts": {
+    "dev:web": "pnpm --filter @prospectai/web dev",
+    "dev:worker": "pnpm --filter @prospectai/worker dev",
+    "build": "pnpm -r build",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck",
+    "db:generate": "pnpm --filter @prospectai/database generate",
+    "db:migrate": "pnpm --filter @prospectai/database migrate",
+    "db:studio": "pnpm --filter @prospectai/database studio"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}
